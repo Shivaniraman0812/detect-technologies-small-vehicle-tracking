@@ -1,6 +1,7 @@
 
 from pathlib import Path
 
+import numpy as np
 from ultralytics import YOLO
 
 
@@ -16,21 +17,32 @@ class VehicleDetector:
         self.confidence = confidence
         self.image_size = image_size
 
+        # Use YOLOv8n pretrained weights.
+        # Ultralytics automatically downloads the weights
+        # if they are not available locally.
         if model_path is None:
-            project_dir = Path(__file__).resolve().parent.parent
-            model_path = project_dir / "yolov8n.pt"
+            model_source = "yolov8n.pt"
 
-        model_path = Path(model_path).resolve()
+        else:
+            model_path = Path(model_path)
 
-        if not model_path.exists():
-            raise FileNotFoundError(
-                f"YOLO model not found: {model_path}"
-            )
+            if not model_path.is_absolute():
+                project_dir = Path(__file__).resolve().parent.parent
+                model_path = project_dir / model_path
 
-        print(f"Loading YOLO model: {model_path}")
+            model_path = model_path.resolve()
+
+            if not model_path.is_file():
+                raise FileNotFoundError(
+                    f"YOLO model not found: {model_path}"
+                )
+
+            model_source = str(model_path)
+
+        print(f"Loading YOLO model: {model_source}")
         print(f"Using device: {self.device}")
 
-        self.model = YOLO(str(model_path))
+        self.model = YOLO(model_source)
 
         # COCO class IDs:
         # 1 = bicycle
@@ -53,33 +65,25 @@ class VehicleDetector:
         detections = []
 
         for result in results:
-            # Use getattr to avoid Pylance attribute warnings.
-            boxes = getattr(result, "boxes", None)
-            names = getattr(result, "names", {})
-
-            if boxes is None:
+            if result.boxes is None:
                 continue
 
-            for box in boxes:
-                coordinates = box.xyxy[0].cpu().tolist()
+            boxes = result.boxes
 
-                x1, y1, x2, y2 = coordinates
+            for i in range(len(boxes)):
+                xyxy = boxes.xyxy[i].cpu().numpy()
+                confidence = float(boxes.conf[i].cpu().item())
+                class_id = int(boxes.cls[i].cpu().item())
 
-                class_id = int(box.cls[0].cpu().item())
-                confidence = float(box.conf[0].cpu().item())
+                x1, y1, x2, y2 = map(float, xyxy)
 
                 detections.append({
-                    "bbox": [
-                        float(x1),
-                        float(y1),
-                        float(x2),
-                        float(y2)
-                    ],
+                    "bbox": np.array(
+                        [x1, y1, x2, y2],
+                        dtype=np.float32
+                    ),
                     "confidence": confidence,
-                    "class_id": class_id,
-                    "class_name": names.get(
-                        class_id, str(class_id)
-                    )
+                    "class_id": class_id
                 })
 
         return detections
