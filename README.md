@@ -1,72 +1,278 @@
-# Small Vehicle Detection & Tracking
 
-Custom multi-object tracking for bicycles and motorcycles in traffic footage. The detector is pretrained YOLOv8n; tracking, motion estimation, association and track lifecycle are implemented in this repository.
+# Small Vehicle Detection and Tracking
 
-## Assignment input
+## Overview
 
-`data/processed.mp4` is the tracking input: **1280 x 720, 10 FPS, 479 frames, 47.9 seconds**. The supplied original `data/source.mp4` is **848 x 478 at approximately 31.24 FPS**. It was resampled to 10 FPS and upscaled to 1280 x 720. Upscaling changes dimensions but does not restore detail; this is a limitation for targets smaller than about 40 x 40 pixels.
+This project focuses on detecting and tracking small moving vehicles, particularly two-wheelers, in traffic video footage. The objective was to maintain stable track IDs across frames while avoiding tracks for stationary or parked vehicles.
 
-The footage was supplied by the project author. Original public URL, creator and licence/permission information were not available when this README was prepared. Confirm permission and add attribution before external redistribution.
+The input video is processed at 1280 × 720 resolution and 10 FPS. The system uses a pretrained YOLOv8n detector and a custom tracking pipeline implemented using Python, OpenCV, NumPy and SciPy.
 
-## Design
+The tracker was designed specifically for this task rather than relying on an existing tracking library.
 
-1. **Detection:** Ultralytics YOLOv8n, COCO bicycle (class 1) and motorcycle (class 3), confidence 0.15, inference size 960. The lightweight detector was selected for commodity CPU execution. Small-object recall is not assumed; it must be measured on annotated frames.
-2. **Appearance:** normalized 24 x 16 HSV histogram (384 values), updated with an exponential moving average. This is a lightweight cue, not a learned re-identification embedding.
-3. **Motion model:** custom 8-state constant-velocity Kalman filter `[cx, cy, w, h, vx, vy, vw, vh]`, with Joseph-form covariance update and camera-motion compensation.
-4. **Association:** custom cost combines Mahalanobis distance, IoU, normalized centre distance, scale consistency and HSV appearance. SciPy Hungarian assignment solves the global matching problem. Class, spatial, motion and appearance gates reject implausible pairs; a second pass attempts recovery of recently missed confirmed tracks.
-5. **Track lifecycle:** tentative tracks require consecutive hits; confirmed tracks survive a configurable missed-frame window. Persistent duplicate retirement uses geometric evidence plus appearance compatibility. Geometry-only duplicate suppression is avoided to protect distinct vehicles during crossings.
-6. **Moving-only output:** all detections, including stationary ones, are sent to the identity tracker. A separate camera-compensated movement filter controls whether matched tracks are drawn. This separation can disagree with the identity association and is a known limitation; stationary vehicles are not intended to be displayed as moving tracks.
+## 1. Detection
 
-The core tracker is original project code. It does not use ByteTrack, DeepSORT, SORT, Norfair or OpenCV tracker APIs.
+I used YOLOv8n pretrained on the COCO dataset as the object detector.
 
-## Setup (Windows PowerShell)
+The detector is configured to identify:
+- Bicycle (COCO class ID: 1)
+- Motorcycle (COCO class ID: 3)
 
-Python 3.11 is recommended. A compatible CPU PyTorch build and Ultralytics are required.
+The confidence threshold is set to 0.15, with an inference image size of 960.
 
-```powershell
+YOLOv8n was selected because it provides a reasonable balance between detection capability and computational cost.
+
+The model weights are not included in the repository. When the application is run for the first time, Ultralytics automatically downloads `yolov8n.pt` if the weights are not already available.
+
+## 2. Small Object Handling
+
+Small vehicles are difficult to detect because they occupy very few pixels, particularly when they are far from the camera.
+
+To improve detection:
+- The input video is processed at 1280 × 720 resolution.
+- YOLO inference uses an image size of 960.
+- A relatively low confidence threshold is used to retain weaker detections.
+- Detection results are filtered to the relevant vehicle classes.
+
+Upscaling the original footage improves the processing resolution but does not recover image details that were not present in the source.
+
+## 3. Custom Tracking Approach
+
+The tracking pipeline was implemented from scratch.
+
+### Kalman Filter
+
+An 8-dimensional constant-velocity Kalman filter is used to estimate vehicle position, bounding-box dimensions and their velocities.
+
+The state contains:
+
+`[cx, cy, w, h, vx, vy, vw, vh]`
+
+This helps predict vehicle positions when detections are temporarily unavailable.
+
+A Joseph-form covariance update is used for numerical stability.
+
+### Data Association
+
+The Hungarian algorithm is used to associate detections with existing tracks.
+
+The association cost considers:
+- Intersection over Union (IoU)
+- Mahalanobis distance
+- Normalized centre distance
+- Bounding-box scale consistency
+- HSV appearance similarity
+
+Spatial and appearance constraints help reduce incorrect associations, especially when vehicles move close to one another.
+
+### Appearance Features
+
+HSV colour histograms are used as lightweight appearance descriptors.
+
+The histograms help distinguish vehicles with similar positions but different visual characteristics. An exponential moving average is used to update appearance information over time.
+
+### Camera Motion Compensation
+
+Lucas-Kanade optical flow and RANSAC-based affine estimation are used to estimate camera movement between frames.
+
+This helps separate apparent movement caused by camera motion from actual vehicle movement.
+
+### Track Lifecycle
+
+The tracker includes:
+- Track creation
+- Track confirmation after consecutive detections
+- Prediction during missed detections
+- Track removal after a configurable number of missed frames
+- Duplicate track retirement using geometric and appearance evidence
+
+### Stationary Vehicle Filtering
+
+A separate camera-compensated motion filter determines whether a vehicle should be displayed as moving.
+
+Detections are still passed to the tracker when vehicles become stationary. This helps preserve their identity if they start moving again.
+
+The display filter is separate from the tracking lifecycle.
+
+## 4. Project Structure
+
+```text
+detect-technologies-small-vehicle-tracking/
+│
+├── data/
+│   ├── source.mp4
+│   ├── processed.mp4
+│   └── samples/
+│
+├── outputs/
+│   └── final_submission_video.mp4
+│
+├── src/
+│   ├── appearance.py
+│   ├── association.py
+│   ├── camera_motion.py
+│   ├── detector.py
+│   ├── kalman_filter.py
+│   ├── motion_filter.py
+│   ├── tracker.py
+│   └── video_utils.py
+│
+├── tests/
+│
+├── main.py
+├── requirements.txt
+├── README.md
+└── .gitignore
+```
+
+## 5. Installation and Setup
+
+### Requirements
+
+- Python 3.11
+- pip
+- CPU or NVIDIA GPU
+- Internet connection for the initial YOLO weight download
+
+Clone the repository:
+
+```bash
+git clone https://github.com/Shivaniraman0812/detect-technologies-small-vehicle-tracking.git
+
+cd detect-technologies-small-vehicle-tracking
+```
+
+Create a virtual environment:
+
+```bash
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
 ```
 
-The `yolov8n.pt` model weights are included in the project root.
-
-## Run
+Activate it on Windows:
 
 ```powershell
-python main.py --input .\data\processed.mp4 --output .\outputs\tracked_motion_filtered.mp4 --device cpu --strict-input
+.venv\Scripts\activate
 ```
 
-Optional tuning:
+Activate it on Linux or macOS:
 
-```powershell
-python main.py --confidence 0.15 --imgsz 960 --max-age 10 --min-hits 3
+```bash
+source .venv/bin/activate
 ```
 
-The program checks input format, reports CPU/cores/RAM when available, prints throughput and association counters, then reopens the output to verify frame count, dimensions and FPS. `--strict-input` stops execution if the input is not 1280 x 720, 10 FPS and at least 30 seconds. End-to-end FPS includes detection, camera estimation, tracking, drawing and writing; it is machine-dependent.
+Install dependencies:
 
-## Tests
-
-```powershell
-python -m pytest -q
+```bash
+pip install -r requirements.txt
 ```
 
-The automated tests cover track lifecycle and recovery, crossing vehicles with distinct appearance descriptors, duplicate-track suppression, camera compensation and stationary/moving classification. Unit tests do not prove real-video IDF1/MOTA or detection recall.
+### YOLO Model Weights
 
-## Measured performance and limitations
+No manual model download is required.
 
-A previous run on the author's CPU-only Windows environment processed 479 frames in 108.21 seconds (**4.43 FPS**). The precise CPU model and RAM were not captured in that run; rerun the updated command to record them. This result is below the 10 FPS input rate, so it is offline processing rather than real-time throughput. Do not report 10 FPS processing performance unless a new measurement demonstrates it.
+The detector uses:
 
-Known failure modes:
-- YOLOv8n can miss distant or very small two-wheelers.
-- HSV histograms can confuse similarly coloured vehicles or change when the rider/vehicle crop changes.
-- Occlusion and close crossings can cause temporary ID switches or fragmented tracks.
-- The independent motion filter and identity tracker can disagree.
-- Camera-motion estimator acceptance is not a measure of transform accuracy.
+```python
+YOLO("yolov8n.pt")
+```
 
-With another week, prioritize annotated small-object recall measurement, a shared association/motion decision, identity-switch evaluation (IDSW/IDF1), and CPU profiling/optimization.
+Ultralytics automatically downloads the pretrained weights when they are not available locally.
 
-## Reproducibility
+The weights are cached by Ultralytics and do not need to be committed to GitHub.
 
-Input source file: `data/source.mp4` (same supplied original footage). Processed tracking input: `data/processed.mp4`. Model: Ultralytics YOLOv8n COCO pretrained weights (`yolov8n.pt`). Record the exact package versions, hardware and final run output at submission time.
+## 6. Running the Project
+
+Place the input video at the expected location:
+
+```text
+data/processed.mp4
+```
+
+Run:
+
+```bash
+python main.py
+```
+
+The annotated output video and processing results are saved in the outputs directory according to the paths configured in the application.
+
+## 7. Running Tests
+
+Run the test suite:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The test suite covers tracking behaviour, camera motion, crossing vehicles, occlusion and duplicate track handling.
+
+The latest recorded test run completed successfully:
+
+```text
+Ran 15 tests
+OK
+```
+
+## 8. Performance
+
+The following measurements were recorded during processing on a CPU-based system.
+
+| Metric | Result |
+|---|---:|
+| Input resolution | 1280 × 720 |
+| Input FPS | 10 |
+| Total frames | 479 |
+| Raw detections | 1,132 |
+| Moving detections | 485 |
+| Frames with raw detections | 457 |
+| Frames with moving detections | 333 |
+| Unique track IDs created | 166 |
+| Confirmed track appearances | 355 |
+| Processing time | 109.03 seconds |
+| End-to-end throughput | 4.39 FPS |
+| Matched pairs | 926 |
+| Duplicate tracks retired | 5 |
+
+The processing speed is below the input frame rate, so the current CPU implementation does not operate in real time.
+
+Track appearances and unique track IDs are different measurements. The number of unique IDs should not be interpreted as the number of unique physical vehicles.
+
+## 9. Limitations and Failure Cases
+
+Some limitations observed during development:
+
+- Very distant two-wheelers can be missed because of their small size.
+- Similar-looking vehicles can sometimes be incorrectly associated.
+- Occlusion and vehicle crossings can lead to ID fragmentation.
+- Duplicate detections can occasionally create additional tracks.
+- Camera motion estimation can be inaccurate in difficult frames.
+- The stationary-vehicle filter can occasionally disagree with actual vehicle movement.
+- CPU inference limits processing speed to below the input frame rate.
+
+No ground-truth annotations were available for this run, so metrics such as IDF1, MOTA and detection precision/recall have not been reported.
+
+## 10. Improvements With More Development Time
+
+If I had another week to improve the system, I would focus on:
+
+1. Evaluating the tracker against manually annotated ground-truth data.
+2. Improving small-object detection using tiled inference or a higher-resolution detector.
+3. Improving appearance matching for visually similar two-wheelers.
+4. Testing more robust camera motion estimation.
+5. Reducing ID switches during longer occlusions and vehicle crossings.
+6. Profiling individual pipeline stages to improve throughput.
+
+## 11. Design Decisions
+
+I chose a lightweight detector and implemented the tracking components independently to have direct control over association, motion prediction and track lifecycle.
+
+The main challenge was balancing stable identity assignment with the requirement to avoid displaying stationary vehicles as moving targets.
+
+The current implementation is a working baseline, but there are still cases involving small objects, occlusion and similar-looking vehicles that need further evaluation.
+
+## Author
+
+Developed as part of the Detect Technologies technical assessment.
+
+GitHub Repository:
+
+https://github.com/Shivaniraman0812/detect-technologies-small-vehicle-tracking
